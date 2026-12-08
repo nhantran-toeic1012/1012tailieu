@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", "Noto Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Noto Sans", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-brand-primary: #C93B4B;
+  --color-brand-primary-hover: #B32E3D;
+  --color-brand-secondary: #F28482;
+  --color-brand-surface: #FFF7F7;
+  --color-brand-header: #FCE4E4;
+  --color-brand-border-3d: #6B1D26;
+  --color-brand-danger: #B81D24;
+  --color-brand-ink: #1A1A1A;
+  --color-brand-muted: #6E3B41;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: #1A1A1A;
+    background-color: #FFFFFF;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.shadow-soft-red {
+  box-shadow: 0 4px 20px rgba(107, 29, 38, 0.06);
+}
+
+.shadow-card-hover {
+  box-shadow: 0 8px 26px rgba(107, 29, 38, 0.1);
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #FFF7F7;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #F2C6C6;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #F28482;
+}
