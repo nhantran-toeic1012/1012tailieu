@@ -1,23 +1,31 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { StudentAccessCode } from '../types/portal';
+import { verifyStudentAccessCode } from '../utils/portalLogic';
 
 interface StudentAccessGateProps {
   studentCodes: StudentAccessCode[];
-  onUnlockStudent: (codeUsed: string) => void;
+  isLoadingCodes: boolean;
+  onRefreshCodes: () => Promise<StudentAccessCode[] | void>;
+  onUnlockStudent: (matchedCode: StudentAccessCode) => void;
   onOpenAdminLogin: () => void;
+  coursePromoSection?: React.ReactNode;
 }
 
 export function StudentAccessGate({
   studentCodes,
+  isLoadingCodes,
+  onRefreshCodes,
   onUnlockStudent,
   onOpenAdminLogin,
+  coursePromoSection,
 }: StudentAccessGateProps) {
   const [codeInput, setCodeInput] = useState('');
   const [showCode, setShowCode] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = codeInput.trim().toUpperCase();
     if (!cleaned) {
@@ -25,16 +33,27 @@ export function StudentAccessGate({
       return;
     }
 
-    const matched = studentCodes.find(
-      (c) => c.active && c.code.trim().toUpperCase() === cleaned,
-    );
-    if (!matched) {
-      setError('Mã xác thực không hợp lệ hoặc đã bị tạm khóa.');
-      return;
-    }
-
+    setVerifying(true);
     setError('');
-    onUnlockStudent(matched.code);
+    try {
+      const matchedLocal = verifyStudentAccessCode(cleaned, studentCodes);
+      if (matchedLocal) {
+        onUnlockStudent(matchedLocal);
+        return;
+      }
+      // Refresh from database once in case teacher just issued a new code on another device
+      const refreshed = await onRefreshCodes();
+      if (Array.isArray(refreshed)) {
+        const matchedFresh = verifyStudentAccessCode(cleaned, refreshed);
+        if (matchedFresh) {
+          onUnlockStudent(matchedFresh);
+          return;
+        }
+      }
+      setError('Mã xác thực không hợp lệ, đã bị thu hồi hoặc chưa được kích hoạt.');
+    } finally {
+      setVerifying(false);
+    }
   };
 
   return (
@@ -42,7 +61,7 @@ export function StudentAccessGate({
       <header className="h-[64px] px-4 sm:px-6 bg-[#FCE4E4] border-b-[3px] border-[#6B1D26] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <img
-            src="./assets/logo-toeic-1012.png"
+            src={`${import.meta.env.BASE_URL}assets/logo-toeic-1012.png`}
             alt="TOEIC 1012"
             referrerPolicy="no-referrer"
             className="h-10 w-auto object-contain shrink-0"
@@ -55,6 +74,7 @@ export function StudentAccessGate({
         <button
           type="button"
           onClick={onOpenAdminLogin}
+          data-testid="admin-mode-button"
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#C93B4B] hover:bg-[#B32E3D] text-white font-display font-semibold text-xs sm:text-sm transition-colors cursor-pointer"
         >
           <ShieldCheck className="w-4 h-4" aria-hidden="true" />
@@ -62,9 +82,9 @@ export function StudentAccessGate({
         </button>
       </header>
 
-      <main className="flex-1 flex items-center justify-center p-4">
+      <main className="flex-1 flex flex-col items-center justify-center px-4 py-8 sm:py-10 space-y-8">
         <form
-          onSubmit={handleSubmit}
+          onSubmit={(e) => void handleSubmit(e)}
           className="w-full max-w-md bg-white rounded-[20px] border border-[#F2D2D2] shadow-soft-red p-7 space-y-5"
         >
           <div className="flex items-center gap-3.5">
@@ -82,9 +102,24 @@ export function StudentAccessGate({
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-[#1A1A1A] mb-1.5">
-              Mã xác thực Học viên
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-bold text-[#1A1A1A]">
+                Mã xác thực Học viên
+              </label>
+              <button
+                type="button"
+                onClick={() => void onRefreshCodes()}
+                disabled={isLoadingCodes}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#C93B4B] hover:underline cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 ${isLoadingCodes ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>Đồng bộ mã</span>
+              </button>
+            </div>
+
             <div className="relative">
               <input
                 type={showCode ? 'text' : 'password'}
@@ -115,15 +150,26 @@ export function StudentAccessGate({
 
           <button
             type="submit"
-            className="w-full py-2.5 rounded-full bg-[#C93B4B] hover:bg-[#B32E3D] text-white font-display font-semibold text-sm transition-colors cursor-pointer"
+            disabled={verifying || isLoadingCodes}
+            className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-full bg-[#C93B4B] hover:bg-[#B32E3D] text-white font-display font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60"
           >
-            Mở khóa Kho tài liệu
+            {(verifying || isLoadingCodes) && (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            )}
+            <span>
+              {isLoadingCodes ? 'Đang tải mã từ database...' : 'Mở khóa Kho tài liệu'}
+            </span>
           </button>
 
-          <p className="text-xs text-[#6E3B41] text-center">
-            Giáo viên / Quản trị viên? Nhấn nút <strong>Quản trị</strong> ở góc trên bên phải.
+          <p className="text-xs text-[#6E3B41] text-center leading-relaxed">
+            Mã xác thực được đồng bộ trực tuyến từ cơ sở dữ liệu và chỉ được cấp hoặc đổi bởi
+            giáo viên. Giáo viên nhấn nút <strong>Quản trị</strong> ở góc trên bên phải.
           </p>
         </form>
+
+        {coursePromoSection && (
+          <div className="w-full max-w-6xl">{coursePromoSection}</div>
+        )}
       </main>
     </div>
   );

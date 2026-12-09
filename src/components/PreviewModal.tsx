@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { MaterialItem } from '../types/portal';
-import { formatDateVi } from '../utils/portalLogic';
+import { canDownloadMaterial, formatDateVi } from '../utils/portalLogic';
 import { FormatIcon, getExtensionLabel } from './FormatIcon';
 import { PdfCanvasViewer } from './PdfCanvasViewer';
 
@@ -50,6 +50,7 @@ export function PreviewModal({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1.0);
   const [copiedSource, setCopiedSource] = useState(false);
+  const [previewThumbFailed, setPreviewThumbFailed] = useState(false);
 
   // Per-file key unlock prompt state
   const [keyInput, setKeyInput] = useState('');
@@ -63,7 +64,13 @@ export function PreviewModal({
   const isLocked = Boolean(
     material?.fileKey && !isAdmin && !unlockedMaterialIds.has(materialKeyId),
   );
-  const canDownload = isAdmin || !downloadsLocked;
+  const canDownload = material
+    ? canDownloadMaterial({
+        isAdmin,
+        lockDownloads: downloadsLocked,
+        allowDownload: material.allowDownload,
+      })
+    : false;
 
   useEffect(() => {
     if (!material) return;
@@ -73,6 +80,7 @@ export function PreviewModal({
     setHtmlContent(null);
     setTextContent(null);
     setFetchFailed(false);
+    setPreviewThumbFailed(false);
     setKeyInput('');
     setShowKeyInput(false);
     setKeyError('');
@@ -219,11 +227,11 @@ export function PreviewModal({
                 </button>
               ) : (
                 <span
-                  title="Chức năng tải tài liệu xuống đang bị khóa"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/70 border border-[#F2C6C6] text-[#6E3B41] font-semibold text-xs whitespace-nowrap"
+                  title="Chưa được giáo viên cấp phép tải xuống"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/75 border border-[#F2C6C6] text-[#6E3B41] font-semibold text-xs whitespace-nowrap"
                 >
                   <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Đã khóa tải xuống</span>
+                  <span className="hidden sm:inline">Khóa tải xuống</span>
                 </span>
               )
             )}
@@ -261,9 +269,13 @@ export function PreviewModal({
         </div>
 
         {/* Preview Stage */}
-        <div className="flex-1 overflow-auto bg-[#FFF7F7] flex flex-col">
+        <div
+          onContextMenu={(e) => {
+            if (!canDownload) e.preventDefault();
+          }}
+          className="flex-1 overflow-auto bg-[#FFF7F7] flex flex-col"
+        >
           {isLocked ? (
-            /* File Key Gate matching r3-file-lock-gate.png */
             <div className="flex-1 flex items-center justify-center p-6">
               <form
                 onSubmit={handleUnlockSubmit}
@@ -367,23 +379,40 @@ export function PreviewModal({
               />
             ) : (
               <iframe
-                src={material.file_url}
+                src={
+                  canDownload
+                    ? material.file_url
+                    : `${material.file_url}#toolbar=0&navpanes=0`
+                }
                 title={material.title}
                 className="w-full h-full flex-1 bg-white border-0"
               />
             )
           ) : material.format === 'image' ? (
-            <div className="flex-1 flex items-center justify-center p-6">
+            <div className="flex-1 flex items-center justify-center p-6 select-none">
               <img
                 src={material.file_url}
                 alt={material.title}
                 referrerPolicy="no-referrer"
+                draggable={canDownload}
                 className="max-w-full max-h-full rounded-[16px] border border-[#F2D2D2] shadow-soft-red bg-white object-contain"
               />
             </div>
           ) : material.format === 'audio' ? (
             <div className="flex-1 flex items-center justify-center p-6">
               <div className="w-full max-w-xl bg-white rounded-[20px] border border-[#F2D2D2] shadow-soft-red p-7 space-y-6">
+                {material.thumbnailUrl && !previewThumbFailed && (
+                  <div className="rounded-2xl overflow-hidden border border-[#F2C6C6] bg-[#FFF7F7] aspect-[16/9]">
+                    <img
+                      src={material.thumbnailUrl}
+                      alt={`Ảnh minh họa ${material.title}`}
+                      referrerPolicy="no-referrer"
+                      onError={() => setPreviewThumbFailed(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                )}
+
                 <div className="flex items-center gap-4">
                   <div className="w-14 h-14 rounded-2xl bg-[#FCE4E4] text-[#C93B4B] flex items-center justify-center shrink-0">
                     <FormatIcon
@@ -513,6 +542,18 @@ export function PreviewModal({
             </div>
           ) : (
             <div className="flex-1 p-6 max-w-4xl w-full mx-auto space-y-5">
+              {material.thumbnailUrl && !previewThumbFailed && (
+                <div className="bg-white rounded-[20px] border border-[#F2D2D2] p-3">
+                  <img
+                    src={material.thumbnailUrl}
+                    alt={`Ảnh minh họa ${material.title}`}
+                    referrerPolicy="no-referrer"
+                    onError={() => setPreviewThumbFailed(true)}
+                    className="w-full max-h-72 rounded-2xl object-contain bg-[#FFF7F7]"
+                  />
+                </div>
+              )}
+
               <div className="bg-white rounded-[20px] border border-[#F2D2D2] shadow-soft-red p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-4 min-w-0">
                   <div className="w-12 h-12 rounded-2xl bg-[#FCE4E4] text-[#6B1D26] flex items-center justify-center shrink-0">
@@ -535,7 +576,7 @@ export function PreviewModal({
                     </p>
                   </div>
                 </div>
-                {canDownload && (
+                {canDownload ? (
                   <button
                     type="button"
                     onClick={() => onDownload(material)}
@@ -544,6 +585,11 @@ export function PreviewModal({
                     <Download className="w-4 h-4" aria-hidden="true" />
                     <span>Tải file gốc</span>
                   </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#FFF7F7] border border-[#F2C6C6] text-xs font-semibold text-[#6E3B41] shrink-0">
+                    <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Chưa được GV cấp phép tải</span>
+                  </span>
                 )}
               </div>
 
@@ -553,20 +599,22 @@ export function PreviewModal({
                     <span className="text-xs font-semibold text-[#6B1D26]">
                       Nội dung nguồn ({material.file_name})
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyText(textContent)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-[#F2C6C6] text-xs font-semibold text-[#6B1D26] hover:bg-[#FCE4E4] cursor-pointer"
-                    >
-                      {copiedSource ? (
-                        <Check className="w-3.5 h-3.5 text-[#15803D]" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                      <span>{copiedSource ? 'Đã sao chép' : 'Sao chép mã'}</span>
-                    </button>
+                    {canDownload && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyText(textContent)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-[#F2C6C6] text-xs font-semibold text-[#6B1D26] hover:bg-[#FCE4E4] cursor-pointer"
+                      >
+                        {copiedSource ? (
+                          <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>{copiedSource ? 'Đã sao chép' : 'Sao chép mã'}</span>
+                      </button>
+                    )}
                   </div>
-                  <pre className="p-4 text-xs font-mono text-[#1A1A1A] overflow-x-auto leading-relaxed whitespace-pre-wrap">
+                  <pre className="p-4 text-xs font-mono text-[#1A1A1A] overflow-x-auto leading-relaxed whitespace-pre-wrap select-none">
                     {textContent}
                   </pre>
                 </div>
@@ -579,7 +627,7 @@ export function PreviewModal({
                   không hỗ trợ hiển thị trực tiếp trên trình duyệt.{' '}
                   {canDownload
                     ? 'Hãy nhấn nút Tải file gốc để mở bằng ứng dụng tương ứng.'
-                    : 'Chức năng tải tệp về máy hiện đang bị khóa.'}
+                    : 'Chức năng tải tệp về máy chỉ hoạt động khi được giáo viên cấp phép.'}
                 </div>
               )}
             </div>

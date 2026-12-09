@@ -38,7 +38,7 @@ export function PortalHeader({
           </button>
 
           <img
-            src="./assets/logo-toeic-1012.png"
+            src={`${import.meta.env.BASE_URL}assets/logo-toeic-1012.png`}
             alt="TOEIC 1012"
             referrerPolicy="no-referrer"
             className="h-9 sm:h-10 w-auto object-contain shrink-0"

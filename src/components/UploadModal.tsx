@@ -3,6 +3,7 @@ import {
   Cloud,
   Database,
   FilePlus2,
+  ImagePlus,
   Link2,
   Loader2,
   Trash2,
@@ -31,8 +32,10 @@ export interface StagedUploadFileItem {
   code: string;
   folder: string;
   accessCategory: AccessCategory;
+  allowDownload: boolean;
   fileKey: string;
   description: string;
+  thumbnailUrl: string;
 }
 
 export interface StagedUrlPayload {
@@ -43,6 +46,7 @@ export interface StagedUrlPayload {
   fileKey: string;
   description: string;
   url: string;
+  thumbnailUrl: string;
 }
 
 interface UploadModalProps {
@@ -53,6 +57,7 @@ interface UploadModalProps {
   isDriveSignedIn: boolean;
   googleProfile: GoogleAccountProfile | null;
   onGoogleSignIn: () => Promise<void>;
+  onUploadThumbnailImage: (file: File) => Promise<string>;
   onClose: () => void;
   onUploadFiles: (
     items: StagedUploadFileItem[],
@@ -71,6 +76,7 @@ export function UploadModal({
   isDriveSignedIn,
   googleProfile,
   onGoogleSignIn,
+  onUploadThumbnailImage,
   onClose,
   onUploadFiles,
   onAddExternalUrl,
@@ -89,10 +95,14 @@ export function UploadModal({
   const [urlAccess, setUrlAccess] = useState<AccessCategory>('Bản học viên');
   const [urlFileKey, setUrlFileKey] = useState('');
   const [urlDesc, setUrlDesc] = useState('');
+  const [urlThumbnailUrl, setUrlThumbnailUrl] = useState('');
 
+  const [uploadingThumbTarget, setUploadingThumbTarget] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const thumbFileInputRef = useRef<HTMLInputElement>(null);
+  const pendingThumbTargetRef = useRef<string | null>(null);
 
   const initialFolder =
     defaultFolder && defaultFolder !== 'all'
@@ -113,6 +123,8 @@ export function UploadModal({
     setUrlAccess('Bản học viên');
     setUrlFileKey('');
     setUrlDesc('');
+    setUrlThumbnailUrl('');
+    setUploadingThumbTarget(null);
     setSubmitting(false);
     setErrorMsg('');
   }, [open, initialFolder]);
@@ -138,8 +150,10 @@ export function UploadModal({
         code,
         folder: initialFolder,
         accessCategory: 'Bản học viên',
+        allowDownload: false,
         fileKey: '',
         description: '',
+        thumbnailUrl: '',
       };
     });
 
@@ -154,6 +168,38 @@ export function UploadModal({
     setStagedFiles((prev) =>
       prev.map((item) => (item.localId === localId ? { ...item, ...patch } : item)),
     );
+  };
+
+  const triggerThumbPicker = (target: string) => {
+    pendingThumbTargetRef.current = target;
+    thumbFileInputRef.current?.click();
+  };
+
+  const handleThumbFileSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const target = pendingThumbTargetRef.current;
+    if (!file || !target) return;
+
+    setUploadingThumbTarget(target);
+    setErrorMsg('');
+    try {
+      const uploadedUrl = await onUploadThumbnailImage(file);
+      if (target === 'url') {
+        setUrlThumbnailUrl(uploadedUrl);
+      } else {
+        updateStagedItem(target, { thumbnailUrl: uploadedUrl });
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không thể tải ảnh minh họa lên.',
+      );
+    } finally {
+      setUploadingThumbTarget(null);
+      pendingThumbTargetRef.current = null;
+    }
   };
 
   const handleSubmitFiles = async (e: React.FormEvent) => {
@@ -213,6 +259,7 @@ export function UploadModal({
         fileKey: urlFileKey.trim(),
         description: urlDesc.trim(),
         url: urlValue.trim(),
+        thumbnailUrl: urlThumbnailUrl.trim(),
       });
       onClose();
     } catch (err) {
@@ -288,6 +335,15 @@ export function UploadModal({
             <span>Thêm bằng đường link (URL)</span>
           </button>
         </div>
+
+        {/* Shared hidden input for lesson cover image attachment */}
+        <input
+          ref={thumbFileInputRef}
+          type="file"
+          accept="image/*"
+          onChange={(e) => void handleThumbFileSelected(e)}
+          className="sr-only"
+        />
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-5">
@@ -538,6 +594,74 @@ export function UploadModal({
                             />
                           </div>
                         </div>
+
+                        {/* Optional Lesson Cover Image */}
+                        <div className="rounded-[12px] border border-[#F2D2D2] bg-[#FFF7F7]/65 p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-[#6E3B41]">
+                              Ảnh minh họa bài học (Tùy chọn)
+                            </span>
+                            {item.thumbnailUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateStagedItem(item.localId, { thumbnailUrl: '' })
+                                }
+                                className="text-[11px] font-semibold text-[#B81D24] hover:underline cursor-pointer"
+                              >
+                                Gỡ ảnh
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                            {item.thumbnailUrl && (
+                              <img
+                                src={item.thumbnailUrl}
+                                alt={`Ảnh minh họa ${item.title}`}
+                                referrerPolicy="no-referrer"
+                                className="w-16 h-11 rounded-lg object-cover border border-[#F2C6C6] bg-white shrink-0"
+                              />
+                            )}
+                            <input
+                              type="text"
+                              value={item.thumbnailUrl}
+                              onChange={(e) =>
+                                updateStagedItem(item.localId, {
+                                  thumbnailUrl: e.target.value,
+                                })
+                              }
+                              placeholder="Dán link ảnh hoặc chọn ảnh từ máy..."
+                              className="flex-1 min-w-0 rounded-[10px] border border-[#F2C6C6] bg-white px-2.5 py-1.5 text-xs text-[#1A1A1A] focus:outline-none focus:ring-2 focus:ring-[#C93B4B]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => triggerThumbPicker(item.localId)}
+                              disabled={uploadingThumbTarget === item.localId}
+                              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-white border border-[#F28482] hover:border-[#C93B4B] text-xs font-semibold text-[#6B1D26] cursor-pointer whitespace-nowrap disabled:opacity-60"
+                            >
+                              {uploadingThumbTarget === item.localId ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                              )}
+                              <span>Gắn ảnh</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <label className="inline-flex items-center gap-2 text-xs text-[#1A1A1A] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={item.allowDownload}
+                            onChange={(e) =>
+                              updateStagedItem(item.localId, {
+                                allowDownload: e.target.checked,
+                              })
+                            }
+                            className="rounded border-[#F28482] text-[#C93B4B] focus:ring-[#C93B4B]"
+                          />
+                          <span>Cho phép học viên tải tệp này xuống</span>
+                        </label>
                       </div>
                     );
                   })}
@@ -670,6 +794,53 @@ export function UploadModal({
                   placeholder="Ghi chú hướng dẫn cho học viên..."
                   className="w-full rounded-[14px] border border-[#F2C6C6] bg-[#FFF7F7] px-4 py-2 text-sm text-[#1A1A1A] focus:outline-none focus:ring-2 focus:ring-[#C93B4B]"
                 />
+              </div>
+
+              <div className="rounded-[14px] border border-[#F2D2D2] bg-[#FFF7F7] p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#1A1A1A]">
+                    Ảnh minh họa bài học (Tùy chọn)
+                  </span>
+                  {urlThumbnailUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setUrlThumbnailUrl('')}
+                      className="text-xs font-semibold text-[#B81D24] hover:underline cursor-pointer"
+                    >
+                      Gỡ ảnh
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                  {urlThumbnailUrl && (
+                    <img
+                      src={urlThumbnailUrl}
+                      alt="Ảnh minh họa bài học"
+                      referrerPolicy="no-referrer"
+                      className="w-20 h-14 rounded-xl object-cover border border-[#F2C6C6] bg-white shrink-0"
+                    />
+                  )}
+                  <input
+                    type="text"
+                    value={urlThumbnailUrl}
+                    onChange={(e) => setUrlThumbnailUrl(e.target.value)}
+                    placeholder="Dán link ảnh hoặc chọn ảnh từ máy..."
+                    className="flex-1 min-w-0 rounded-[12px] border border-[#F2C6C6] bg-white px-3 py-2 text-xs text-[#1A1A1A] focus:outline-none focus:ring-2 focus:ring-[#C93B4B]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => triggerThumbPicker('url')}
+                    disabled={uploadingThumbTarget === 'url'}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[12px] bg-white border border-[#F28482] hover:border-[#C93B4B] text-xs font-semibold text-[#6B1D26] cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  >
+                    {uploadingThumbTarget === 'url' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    <span>Chọn ảnh từ máy</span>
+                  </button>
+                </div>
               </div>
             </form>
           )}

@@ -106,7 +106,7 @@ export function SettingsModal({
 
           <div>
             <label className="block text-xs font-bold text-[#1A1A1A] mb-1.5">
-              Key Giáo viên (dùng mở mục Quản lý mã Key &amp; Mã học viên)
+              Key Giáo viên (dùng mở khóa mục Quản lý mã Key &amp; cấp/đổi Mã học viên)
             </label>
             <div className="relative">
               <input
@@ -137,8 +137,8 @@ export function SettingsModal({
                 className="mt-0.5 rounded border-[#F28482] text-[#C93B4B] focus:ring-[#C93B4B]"
               />
               <span>
-                <strong>Khóa chức năng tải tài liệu xuống</strong> đối với học viên (chỉ cho
-                phép xem trực tiếp; Quản trị viên vẫn tải được khi mở khóa).
+                <strong>Khóa chức năng tải bài tập/tài liệu xuống</strong> (chỉ được tải những
+                tài liệu đã được giáo viên bấm cấp phép tải, hoặc khi tắt tùy chọn khóa này).
               </span>
             </label>
 
@@ -151,8 +151,8 @@ export function SettingsModal({
                 className="mt-0.5 rounded border-[#F28482] text-[#C93B4B] focus:ring-[#C93B4B]"
               />
               <span>
-                <strong>Bật cổng xác thực Mã học viên khi mở web</strong> (khi tắt, học viên vào
-                xem kho tài liệu ngay mặc định).
+                <strong>Khóa cổng truy cập bằng Mã xác thực Học viên</strong> (bắt buộc nhập mã
+                do giáo viên cấp từ database khi mở ứng dụng).
               </span>
             </label>
           </div>

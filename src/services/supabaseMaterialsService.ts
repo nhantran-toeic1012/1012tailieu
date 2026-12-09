@@ -201,3 +201,38 @@ export async function deleteMaterialFromSupabase(
     );
   }
 }
+
+export async function uploadMaterialImageToSupabase(file: File): Promise<string> {
+  if (isSupabaseConfigured && supabase) {
+    const storagePath = `material_covers/${buildSafeStoragePath(file.name)}`;
+    const { error } = await supabase.storage
+      .from(DOCUMENTS_BUCKET)
+      .upload(storagePath, file, {
+        cacheControl: '3600',
+        upsert: true,
+        contentType: file.type || 'image/jpeg',
+      });
+
+    if (!error) {
+      const { data } = supabase.storage
+        .from(DOCUMENTS_BUCKET)
+        .getPublicUrl(storagePath);
+      if (data?.publicUrl) {
+        return data.publicUrl;
+      }
+    }
+  }
+
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Không thể đọc tệp hình ảnh.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Không thể đọc tệp hình ảnh.'));
+    reader.readAsDataURL(file);
+  });
+}

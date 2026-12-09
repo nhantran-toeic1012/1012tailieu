@@ -6,12 +6,14 @@ import {
   ExternalLink,
   Eye,
   FolderOpen,
+  ImagePlus,
   KeyRound,
   LayoutGrid,
   Loader2,
   Lock,
   Pencil,
   RefreshCw,
+  ShieldCheck,
   Table2,
   Trash2,
 } from 'lucide-react';
@@ -22,7 +24,7 @@ import {
   SortOption,
   ViewMode,
 } from '../types/portal';
-import { formatDateVi } from '../utils/portalLogic';
+import { canDownloadMaterial, formatDateVi } from '../utils/portalLogic';
 import { FormatIcon, getExtensionLabel, getFormatAccentClasses } from './FormatIcon';
 
 interface MaterialWorkspaceProps {
@@ -43,6 +45,7 @@ interface MaterialWorkspaceProps {
   onRefresh: () => void;
   onPreview: (material: MaterialItem) => void;
   onDownload: (material: MaterialItem) => void;
+  onToggleAllowDownload: (material: MaterialItem) => void;
   onOpenEdit: (material: MaterialItem) => void;
   onOpenFileKey: (material: MaterialItem) => void;
   onRequestDelete: (material: MaterialItem) => void;
@@ -80,6 +83,7 @@ export function MaterialWorkspace({
   onRefresh,
   onPreview,
   onDownload,
+  onToggleAllowDownload,
   onOpenEdit,
   onOpenFileKey,
   onRequestDelete,
@@ -88,13 +92,16 @@ export function MaterialWorkspace({
   onResetFilters,
 }: MaterialWorkspaceProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
+
+  const markThumbFailed = (id: string) => {
+    setFailedThumbIds((prev) => ({ ...prev, [id]: true }));
+  };
 
   const hasActiveFilter =
     selectedFolder !== 'all' ||
     formatFilter !== 'all' ||
     searchQuery.trim().length > 0;
-
-  const canDownload = isAdmin || !downloadsLocked;
 
   const handleCopyCode = async (item: MaterialItem) => {
     try {
@@ -102,7 +109,7 @@ export function MaterialWorkspace({
       setCopiedId(String(item.id));
       setTimeout(() => setCopiedId(null), 1500);
     } catch {
-      // Ignore clipboard failures
+      // Ignore
     }
   };
 
@@ -329,12 +336,35 @@ export function MaterialWorkspace({
         >
           {filteredMaterials.map((item) => {
             const isCopied = copiedId === String(item.id);
+            const itemCanDownload = canDownloadMaterial({
+              isAdmin,
+              lockDownloads: downloadsLocked,
+              allowDownload: item.allowDownload,
+            });
+            const studentAllowed = !downloadsLocked || item.allowDownload;
+
+            const hasValidThumb = Boolean(
+              item.thumbnailUrl && !failedThumbIds[String(item.id)],
+            );
+
             return (
               <article
                 key={String(item.id)}
                 className="rounded-[20px] bg-white border border-[#F2D2D2] shadow-soft-red hover:shadow-card-hover hover:border-[#F28482] transition-all p-5 flex flex-col justify-between gap-4"
               >
                 <div>
+                  {hasValidThumb && (
+                    <div className="mb-3.5 rounded-[14px] overflow-hidden border border-[#F2D2D2] bg-[#FFF7F7] aspect-[16/9]">
+                      <img
+                        src={item.thumbnailUrl}
+                        alt={`Ảnh minh họa ${item.title}`}
+                        referrerPolicy="no-referrer"
+                        onError={() => markThumbFailed(String(item.id))}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  )}
+
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <div
@@ -398,8 +428,20 @@ export function MaterialWorkspace({
                         </span>
                       </>
                     )}
-                    <span aria-hidden="true">·</span>
-                    <span className="truncate max-w-[140px] font-mono">{item.file_name}</span>
+                    {item.format !== 'link' && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={
+                            studentAllowed
+                              ? 'font-semibold text-[#15803D]'
+                              : 'text-[#6E3B41]'
+                          }
+                        >
+                          {studentAllowed ? 'Được phép tải' : 'Khóa tải xuống'}
+                        </span>
+                      </>
+                    )}
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums">{formatDateVi(item.created_at)}</span>
                   </div>
@@ -434,7 +476,7 @@ export function MaterialWorkspace({
                       >
                         <ExternalLink className="w-4 h-4" aria-hidden="true" />
                       </a>
-                    ) : canDownload ? (
+                    ) : itemCanDownload ? (
                       <button
                         type="button"
                         onClick={() => onDownload(item)}
@@ -448,8 +490,8 @@ export function MaterialWorkspace({
                       <button
                         type="button"
                         onClick={() => onDownload(item)}
-                        title="Chức năng tải xuống đang bị khóa"
-                        aria-label="Tải xuống đang bị khóa"
+                        title="Chưa được giáo viên cấp phép tải xuống"
+                        aria-label="Chưa được giáo viên cấp phép tải xuống"
                         className="p-2 rounded-full text-[#6E3B41]/55 hover:text-[#B81D24] hover:bg-[#FFF7F7] transition-colors cursor-pointer"
                       >
                         <Lock className="w-4 h-4" aria-hidden="true" />
@@ -458,6 +500,42 @@ export function MaterialWorkspace({
 
                     {isAdmin && (
                       <>
+                        {item.format !== 'link' && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleAllowDownload(item)}
+                            title={
+                              item.allowDownload
+                                ? 'Đang cấp phép học viên tải xuống (nhấn để khóa)'
+                                : 'Cấp phép học viên tải bài tập này xuống'
+                            }
+                            aria-label={`Cấp hoặc khóa quyền tải ${item.title}`}
+                            className={`p-2 rounded-full transition-colors cursor-pointer ${
+                              item.allowDownload
+                                ? 'text-[#15803D] bg-[#DCFCE7] hover:bg-[#BBF7D0]'
+                                : 'text-[#6E3B41] hover:text-[#C93B4B] hover:bg-[#FFF7F7]'
+                            }`}
+                          >
+                            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onOpenEdit(item)}
+                          title={
+                            item.thumbnailUrl
+                              ? 'Đổi hoặc gỡ ảnh minh họa bài học'
+                              : 'Gắn ảnh minh họa cho bài học'
+                          }
+                          aria-label={`Gắn ảnh cho ${item.title}`}
+                          className={`p-2 rounded-full transition-colors cursor-pointer ${
+                            item.thumbnailUrl
+                              ? 'text-[#C93B4B] bg-[#FCE4E4] hover:bg-[#F8D0D0]'
+                              : 'text-[#6E3B41] hover:text-[#C93B4B] hover:bg-[#FFF7F7]'
+                          }`}
+                        >
+                          <ImagePlus className="w-4 h-4" aria-hidden="true" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => onOpenFileKey(item)}
@@ -508,7 +586,7 @@ export function MaterialWorkspace({
                   <th className="py-3.5 px-4">Tên tài liệu</th>
                   <th className="py-3.5 px-4 whitespace-nowrap">Thư mục</th>
                   <th className="py-3.5 px-4 whitespace-nowrap">Định dạng</th>
-                  <th className="py-3.5 px-4 whitespace-nowrap">Phân loại</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Quyền tải</th>
                   <th className="py-3.5 px-4 whitespace-nowrap">Ngày đăng</th>
                   <th className="py-3.5 px-4 text-right whitespace-nowrap">Thao tác</th>
                 </tr>
@@ -516,6 +594,13 @@ export function MaterialWorkspace({
               <tbody className="divide-y divide-[#FCE4E4] text-sm">
                 {filteredMaterials.map((item) => {
                   const isCopied = copiedId === String(item.id);
+                  const itemCanDownload = canDownloadMaterial({
+                    isAdmin,
+                    lockDownloads: downloadsLocked,
+                    allowDownload: item.allowDownload,
+                  });
+                  const studentAllowed = !downloadsLocked || item.allowDownload;
+
                   return (
                     <tr
                       key={String(item.id)}
@@ -537,11 +622,24 @@ export function MaterialWorkspace({
                       </td>
 
                       <td className="py-3.5 px-4 max-w-xs">
-                        <div className="font-semibold text-[#1A1A1A] truncate">
-                          {item.title}
-                        </div>
-                        <div className="text-xs font-mono text-[#6E3B41] truncate">
-                          {item.file_name}
+                        <div className="flex items-center gap-3 min-w-0">
+                          {item.thumbnailUrl && !failedThumbIds[String(item.id)] && (
+                            <img
+                              src={item.thumbnailUrl}
+                              alt=""
+                              referrerPolicy="no-referrer"
+                              onError={() => markThumbFailed(String(item.id))}
+                              className="w-11 h-8 rounded-lg object-cover border border-[#F2C6C6] shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[#1A1A1A] truncate">
+                              {item.title}
+                            </div>
+                            <div className="text-xs font-mono text-[#6E3B41] truncate">
+                              {item.file_name}
+                            </div>
+                          </div>
                         </div>
                       </td>
 
@@ -560,9 +658,14 @@ export function MaterialWorkspace({
                         </span>
                       </td>
 
-                      <td className="py-3.5 px-4 text-xs font-medium text-[#6B1D26] whitespace-nowrap">
-                        {item.accessCategory}
-                        {item.fileKey ? ' · Key' : ''}
+                      <td className="py-3.5 px-4 text-xs font-medium whitespace-nowrap">
+                        {item.format === 'link' ? (
+                          <span className="text-[#6E3B41]">Link ngoài</span>
+                        ) : studentAllowed ? (
+                          <span className="text-[#15803D] font-semibold">Được phép tải</span>
+                        ) : (
+                          <span className="text-[#6E3B41]">Khóa tải xuống</span>
+                        )}
                       </td>
 
                       <td className="py-3.5 px-4 text-xs tabular-nums text-[#6E3B41] whitespace-nowrap">
@@ -596,11 +699,15 @@ export function MaterialWorkspace({
                             <button
                               type="button"
                               onClick={() => onDownload(item)}
-                              title={canDownload ? 'Tải về' : 'Tải xuống đang bị khóa'}
+                              title={
+                                itemCanDownload
+                                  ? 'Tải về'
+                                  : 'Chưa được giáo viên cấp phép tải xuống'
+                              }
                               aria-label={`Tải về ${item.title}`}
                               className="p-2 rounded-full text-[#6E3B41] hover:text-[#C93B4B] hover:bg-[#FFF7F7] transition-colors cursor-pointer"
                             >
-                              {canDownload ? (
+                              {itemCanDownload ? (
                                 <Download className="w-4 h-4" aria-hidden="true" />
                               ) : (
                                 <Lock className="w-4 h-4" aria-hidden="true" />
@@ -610,6 +717,38 @@ export function MaterialWorkspace({
 
                           {isAdmin && (
                             <>
+                              {item.format !== 'link' && (
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleAllowDownload(item)}
+                                  title={
+                                    item.allowDownload
+                                      ? 'Khóa quyền tải xuống'
+                                      : 'Cấp phép học viên tải xuống'
+                                  }
+                                  aria-label={`Cấp hoặc khóa quyền tải ${item.title}`}
+                                  className={`p-2 rounded-full transition-colors cursor-pointer ${
+                                    item.allowDownload
+                                      ? 'text-[#15803D] bg-[#DCFCE7]'
+                                      : 'text-[#6E3B41] hover:text-[#C93B4B] hover:bg-[#FFF7F7]'
+                                  }`}
+                                >
+                                  <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onOpenEdit(item)}
+                                title="Gắn / Đổi ảnh minh họa"
+                                aria-label={`Gắn ảnh ${item.title}`}
+                                className={`p-2 rounded-full transition-colors cursor-pointer ${
+                                  item.thumbnailUrl
+                                    ? 'text-[#C93B4B] bg-[#FCE4E4]'
+                                    : 'text-[#6E3B41] hover:text-[#C93B4B] hover:bg-[#FFF7F7]'
+                                }`}
+                              >
+                                <ImagePlus className="w-4 h-4" aria-hidden="true" />
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => onOpenFileKey(item)}

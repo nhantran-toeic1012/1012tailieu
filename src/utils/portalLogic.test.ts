@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   ADMIN_PIN,
   buildSafeStoragePath,
+  canDownloadMaterial,
   detectFileFormat,
   extractStoragePathFromPublicUrl,
   filterAndSortMaterials,
@@ -10,8 +11,9 @@ import {
   parseTitleFromFilename,
   suggestMaterialCode,
   verifyAdminPin,
+  verifyStudentAccessCode,
 } from './portalLogic';
-import { MaterialItem } from '../types/portal';
+import { MaterialItem, StudentAccessCode } from '../types/portal';
 
 test('detectFileFormat recognizes document, media, image, and external links', () => {
   assert.deepEqual(detectFileFormat('part1-drill.html'), { format: 'html', extension: 'html' });
@@ -69,6 +71,7 @@ test('filterAndSortMaterials supports Vietnamese search, folder/format filters, 
       fileSize: 2800,
       description: 'Bài tập buổi 1',
       accessCategory: 'Bản học viên',
+      allowDownload: false,
       sourceType: 'supabase',
       file_url: 'https://abc.supabase.co/storage/v1/object/public/documents/1_sl.html',
       file_name: 'sl_01.html',
@@ -85,6 +88,7 @@ test('filterAndSortMaterials supports Vietnamese search, folder/format filters, 
       fileSize: 904,
       description: 'Kỹ thuật đọc nhanh',
       accessCategory: 'Bản học viên',
+      allowDownload: true,
       sourceType: 'supabase',
       file_url: 'https://abc.supabase.co/storage/v1/object/public/documents/2_mr.pdf',
       file_name: 'mr_05.pdf',
@@ -128,4 +132,132 @@ test('verifyAdminPin validates PIN 10121406 strictly', () => {
   assert.equal(verifyAdminPin(' 10121406 '), true);
   assert.equal(verifyAdminPin('1012'), false);
   assert.equal(verifyAdminPin(''), false);
+});
+
+test('canDownloadMaterial blocks student downloads unless teacher permits the exercise or unlocks globally', () => {
+  assert.equal(
+    canDownloadMaterial({ isAdmin: false, lockDownloads: true, allowDownload: false }),
+    false,
+  );
+  assert.equal(
+    canDownloadMaterial({ isAdmin: false, lockDownloads: true, allowDownload: undefined }),
+    false,
+  );
+  assert.equal(
+    canDownloadMaterial({ isAdmin: false, lockDownloads: true, allowDownload: true }),
+    true,
+  );
+  assert.equal(
+    canDownloadMaterial({ isAdmin: true, lockDownloads: true, allowDownload: false }),
+    true,
+  );
+  assert.equal(
+    canDownloadMaterial({ isAdmin: false, lockDownloads: false, allowDownload: false }),
+    true,
+  );
+});
+
+test('verifyStudentAccessCode matches only active codes case-insensitively', () => {
+  const codes: StudentAccessCode[] = [
+    {
+      id: '1',
+      code: 'HV1012-A1B2',
+      label: 'Lớp Sáng',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      active: true,
+    },
+    {
+      id: '2',
+      code: 'HV1012-LOCK',
+      label: 'Lớp Tối',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      active: false,
+    },
+  ];
+
+  assert.equal(verifyStudentAccessCode(' hv1012-a1b2 ', codes)?.id, '1');
+  assert.equal(verifyStudentAccessCode('HV1012-LOCK', codes), null);
+  assert.equal(verifyStudentAccessCode('WRONG', codes), null);
+  assert.equal(verifyStudentAccessCode('', codes), null);
+});
+
+import {
+  createDefaultCoursePromoConfig,
+  generateRegistrationsCsv,
+  sanitizeImportedPromoConfig,
+  validateCourseRegistrationInput,
+} from './coursePromoLogic';
+
+test('validateCourseRegistrationInput validates required fields, phone digits, and optional email', () => {
+  assert.equal(
+    validateCourseRegistrationInput({
+      fullName: 'A',
+      phoneZalo: '0901234567',
+      email: '',
+      currentDifficulty: 'Bí ý tưởng',
+      registrationType: 'Đăng ký giữ chỗ',
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateCourseRegistrationInput({
+      fullName: 'Nguyễn Minh Anh',
+      phoneZalo: '123',
+      email: '',
+      currentDifficulty: 'Bí ý tưởng',
+      registrationType: 'Đăng ký giữ chỗ',
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateCourseRegistrationInput({
+      fullName: 'Nguyễn Minh Anh',
+      phoneZalo: '0901234567',
+      email: 'not-an-email',
+      currentDifficulty: 'Bí ý tưởng',
+      registrationType: 'Đăng ký giữ chỗ',
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateCourseRegistrationInput({
+      fullName: 'Nguyễn Minh Anh',
+      phoneZalo: '0901234567',
+      email: 'anh@gmail.com',
+      currentDifficulty: 'Bí ý tưởng',
+      registrationType: 'Đăng ký giữ chỗ',
+    }).valid,
+    true,
+  );
+});
+
+test('sanitizeImportedPromoConfig and generateRegistrationsCsv handle JSON import and CSV export safely', () => {
+  assert.equal(sanitizeImportedPromoConfig('invalid'), null);
+  const defaults = createDefaultCoursePromoConfig();
+  const parsed = sanitizeImportedPromoConfig({
+    ...defaults,
+    badgeText: 'ƯU ĐÃI TẾT',
+    zaloQrUrl: 'https://example.com/qr.png',
+    isVisible: false,
+  });
+  assert.equal(parsed?.badgeText, 'ƯU ĐÃI TẾT');
+  assert.equal(parsed?.zaloQrUrl, 'https://example.com/qr.png');
+  assert.equal(parsed?.isVisible, false);
+
+  const csv = generateRegistrationsCsv([
+    {
+      id: 'reg_1',
+      fullName: 'Trần Văn Bình',
+      phoneZalo: '0912345678',
+      email: 'binh@example.com',
+      writingGoals: ['Part 1', 'Part 2'],
+      currentDifficulty: 'Hay sai ngữ pháp',
+      registrationType: 'Đăng ký giữ chỗ',
+      notes: '=SUM(A1)',
+      createdAt: '2026-12-08T10:00:00.000Z',
+    },
+  ]);
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.ok(csv.includes('Trần Văn Bình'));
+  assert.ok(csv.includes("'=SUM(A1)"));
 });

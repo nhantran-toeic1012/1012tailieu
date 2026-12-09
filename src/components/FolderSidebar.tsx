@@ -5,6 +5,7 @@ import {
   Database,
   Folder,
   FolderPlus,
+  GraduationCap,
   KeyRound,
   Layers,
   Pencil,
@@ -31,6 +32,7 @@ interface FolderSidebarProps {
   isAdmin: boolean;
   isDriveConnected: boolean;
   activeStudentCodesCount: number;
+  promoVisible: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -51,6 +53,7 @@ export function FolderSidebar({
   isAdmin,
   isDriveConnected,
   activeStudentCodesCount,
+  promoVisible,
   mobileOpen,
   onCloseMobile,
 }: FolderSidebarProps) {
@@ -162,6 +165,31 @@ export function FolderSidebar({
           </span>
           <span className="font-mono tabular-nums text-[11px] opacity-90">{totalMaterials}</span>
         </button>
+
+        {(promoVisible || isAdmin) && (
+          <button
+            type="button"
+            onClick={() => {
+              onSelectSection('promo');
+              onCloseMobile();
+            }}
+            className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+              activeSection === 'promo'
+                ? 'bg-[#234F82] text-white shadow-sm'
+                : 'text-[#234F82] hover:bg-[#FDF2EB]'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <GraduationCap className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Khóa học &amp; Đăng ký</span>
+            </span>
+            {!promoVisible && isAdmin && (
+              <span className="text-[10px] font-medium opacity-80 whitespace-nowrap">
+                Đang ẩn
+              </span>
+            )}
+          </button>
+        )}
 
         <button
           type="button"

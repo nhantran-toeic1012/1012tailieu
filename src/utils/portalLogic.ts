@@ -3,6 +3,7 @@ import {
   MaterialFormat,
   MaterialItem,
   SortOption,
+  StudentAccessCode,
 } from '../types/portal';
 
 export interface DetectedFileInfo {
@@ -14,6 +15,29 @@ export const ADMIN_PIN = '10121406';
 
 export function verifyAdminPin(inputPin: string): boolean {
   return inputPin.trim() === ADMIN_PIN;
+}
+
+export function canDownloadMaterial(options: {
+  isAdmin: boolean;
+  lockDownloads: boolean;
+  allowDownload?: boolean;
+}): boolean {
+  if (options.isAdmin) return true;
+  if (!options.lockDownloads) return true;
+  return Boolean(options.allowDownload);
+}
+
+export function verifyStudentAccessCode(
+  inputCode: string,
+  studentCodes: StudentAccessCode[],
+): StudentAccessCode | null {
+  const cleaned = inputCode.trim().toUpperCase();
+  if (!cleaned) return null;
+  return (
+    studentCodes.find(
+      (entry) => entry.active && entry.code.trim().toUpperCase() === cleaned,
+    ) ?? null
+  );
 }
 
 export function isExternalMaterialUrl(fileUrl: string, fileName: string): boolean {

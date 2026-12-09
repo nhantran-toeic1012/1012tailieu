@@ -30,7 +30,45 @@ export type SortOption = 'newest' | 'oldest' | 'title_asc' | 'code_asc';
 
 export type ViewMode = 'grid' | 'table';
 
-export type WorkspaceSection = 'materials' | 'keys' | 'student_codes' | 'gdrive';
+export type WorkspaceSection = 'materials' | 'keys' | 'student_codes' | 'gdrive' | 'promo';
+
+export interface CoursePromoHighlight {
+  id: string;
+  label: string;
+  value: string;
+}
+
+export interface CoursePromoConfig {
+  isVisible: boolean;
+  badgeText: string;
+  title: string;
+  description: string;
+  bannerUrl: string;
+  zaloQrUrl?: string;
+  tuition: string;
+  startDate: string;
+  highlights: CoursePromoHighlight[];
+  writingGoalsOptions: string[];
+  difficultiesOptions: string[];
+  registrationTypesOptions: string[];
+  submitButtonText: string;
+  zaloButtonText: string;
+  zaloLink: string;
+  successMessage: string;
+  updatedAt: string;
+}
+
+export interface CourseRegistrationRecord {
+  id: string;
+  fullName: string;
+  phoneZalo: string;
+  email: string;
+  writingGoals: string[];
+  currentDifficulty: string;
+  registrationType: string;
+  notes: string;
+  createdAt: string;
+}
 
 /**
  * Exact row shape stored in Supabase `materials` table.
@@ -46,7 +84,7 @@ export interface SupabaseMaterialRecord {
 
 /**
  * Enriched portal item combining the Supabase `materials` record
- * with client-side portal metadata (Mã ID, access category, file key, description).
+ * with client-side & synced portal metadata (Mã ID, access category, file key, download permission, thumbnail).
  */
 export interface MaterialItem extends SupabaseMaterialRecord {
   folder: string;
@@ -56,6 +94,8 @@ export interface MaterialItem extends SupabaseMaterialRecord {
   fileSize: number;
   description: string;
   accessCategory: AccessCategory;
+  allowDownload: boolean;
+  thumbnailUrl?: string;
   fileKey?: string;
   externalUrl?: string;
   sourceType: StorageSource;
@@ -67,6 +107,8 @@ export interface MaterialMetadataOverride {
   code?: string;
   description?: string;
   accessCategory?: AccessCategory;
+  allowDownload?: boolean;
+  thumbnailUrl?: string;
   fileKey?: string;
   fileSize?: number;
   driveFileId?: string;

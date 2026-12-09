@@ -14,12 +14,12 @@ import {
 
 const FOLDERS_KEY = 'toeic1012_portal_folders_v2';
 const METADATA_KEY = 'toeic1012_portal_metadata_v2';
-const SETTINGS_KEY = 'toeic1012_portal_settings_v2';
+const SETTINGS_KEY = 'toeic1012_portal_settings_v3';
 
 export const DEFAULT_TEACHER_SETTINGS: TeacherSettings = {
   teacherKey: '1012',
-  lockDownloads: false,
-  requireStudentCodeOnEntry: false,
+  lockDownloads: true,
+  requireStudentCodeOnEntry: true,
   defaultBaseUrl: 'https://toeic1012.github.io/materials',
   studentCodes: [],
 };
@@ -143,6 +143,8 @@ export const portalMetadataService = {
         fileSize: override.fileSize ?? 0,
         description: override.description ?? '',
         accessCategory: override.accessCategory ?? 'Bản học viên',
+        allowDownload: override.allowDownload ?? false,
+        thumbnailUrl: override.thumbnailUrl?.trim() || undefined,
         fileKey: override.fileKey?.trim() || undefined,
         externalUrl: isExternal ? record.file_url : undefined,
         sourceType,
