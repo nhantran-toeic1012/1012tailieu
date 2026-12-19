@@ -21,8 +21,10 @@ import {
   formatFileSize,
   parseTitleFromFilename,
   suggestMaterialCode,
+  SUPABASE_SAFE_SINGLE_FILE_BYTES,
 } from '../utils/portalLogic';
 import { GoogleAccountProfile } from '../services/googleAuthService';
+import { BatchUploadProgressEvent } from '../services/supabaseMaterialsService';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 export interface StagedUploadFileItem {
@@ -62,6 +64,10 @@ interface UploadModalProps {
   onUploadFiles: (
     items: StagedUploadFileItem[],
     storageTarget: StorageSource,
+    options?: {
+      signal?: AbortSignal;
+      onItemProgress?: (localId: string, event: BatchUploadProgressEvent) => void;
+    },
   ) => Promise<void>;
   onAddExternalUrl: (payload: StagedUrlPayload) => Promise<void>;
 }
@@ -98,11 +104,15 @@ export function UploadModal({
   const [urlThumbnailUrl, setUrlThumbnailUrl] = useState('');
 
   const [uploadingThumbTarget, setUploadingThumbTarget] = useState<string | null>(null);
+  const [uploadProgressMap, setUploadProgressMap] = useState<
+    Record<string, BatchUploadProgressEvent>
+  >({});
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const thumbFileInputRef = useRef<HTMLInputElement>(null);
   const pendingThumbTargetRef = useRef<string | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
 
   const initialFolder =
     defaultFolder && defaultFolder !== 'all'
@@ -125,8 +135,11 @@ export function UploadModal({
     setUrlDesc('');
     setUrlThumbnailUrl('');
     setUploadingThumbTarget(null);
+    setUploadProgressMap({});
     setSubmitting(false);
     setErrorMsg('');
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
   }, [open, initialFolder]);
 
   if (!open) return null;
@@ -218,19 +231,61 @@ export function UploadModal({
       return;
     }
 
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+
+    const initialMap: Record<string, BatchUploadProgressEvent> = {};
+    for (const f of stagedFiles) {
+      initialMap[f.localId] = { stage: 'uploading', percent: 0 };
+    }
+    setUploadProgressMap(initialMap);
     setSubmitting(true);
     setErrorMsg('');
     try {
-      await onUploadFiles(stagedFiles, storageTarget);
+      await onUploadFiles(stagedFiles, storageTarget, {
+        signal: controller.signal,
+        onItemProgress: (localId, event) => {
+          setUploadProgressMap((prev) => ({
+            ...prev,
+            [localId]: event,
+          }));
+        },
+      });
       onClose();
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Không thể tải tài liệu lên.',
       );
     } finally {
+      uploadAbortRef.current = null;
       setSubmitting(false);
     }
   };
+
+  const handleCancelUpload = () => {
+    if (submitting && uploadAbortRef.current) {
+      uploadAbortRef.current.abort();
+      return;
+    }
+    onClose();
+  };
+
+  const overallUploadStats = (() => {
+    if (stagedFiles.length === 0) return { percent: 0, completed: 0 };
+    let totalPct = 0;
+    let completed = 0;
+    for (const f of stagedFiles) {
+      const ev = uploadProgressMap[f.localId];
+      if (ev) {
+        totalPct += ev.percent;
+        if (ev.stage === 'done') completed += 1;
+      }
+    }
+    return {
+      percent: Math.round(totalPct / stagedFiles.length),
+      completed,
+    };
+  })();
 
   const handleSubmitUrl = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -293,7 +348,7 @@ export function UploadModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCancelUpload}
             aria-label="Đóng hộp thoại tải tài liệu"
             className="p-1.5 rounded-full text-[#6B1D26] hover:bg-white/70 cursor-pointer"
           >
@@ -455,33 +510,103 @@ export function UploadModal({
               {/* Staged File List */}
               {stagedFiles.length > 0 && (
                 <div className="space-y-3">
-                  <p className="text-xs font-bold text-[#6B1D26]">
-                    Hàng đợi tải lên ({stagedFiles.length} tệp)
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[#6B1D26]">
+                      Hàng đợi tải lên ({stagedFiles.length} tệp · chế độ song song tốc độ cao)
+                    </p>
+                    {submitting && (
+                      <span className="text-xs font-mono font-bold text-[#C93B4B] tabular-nums">
+                        {overallUploadStats.percent}%
+                      </span>
+                    )}
+                  </div>
+
+                  {submitting && (
+                    <div className="rounded-xl border border-[#F2C6C6] bg-[#FFF7F7] p-3 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-[#6B1D26]">
+                        <span>
+                          Đang tải lên đồng thời tối đa 4 tệp (
+                          {overallUploadStats.completed}/{stagedFiles.length} hoàn tất)
+                        </span>
+                        <span className="font-mono tabular-nums">
+                          {overallUploadStats.percent}%
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-white border border-[#F2D2D2] overflow-hidden">
+                        <div
+                          className="h-full bg-[#C93B4B] transition-all duration-200"
+                          style={{ width: `${Math.max(4, overallUploadStats.percent)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   {stagedFiles.map((item) => {
                     const detected = detectFileFormat(item.file.name);
+                    const itemProgress = uploadProgressMap[item.localId];
                     return (
                       <div
                         key={item.localId}
                         className="rounded-[16px] border border-[#F2D2D2] bg-white p-4 space-y-3"
                       >
                         <div className="flex items-center justify-between gap-3">
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex-1">
                             <p className="text-xs font-mono font-semibold text-[#C93B4B] truncate">
                               {item.file.name} · .{detected.extension.toUpperCase()} ·{' '}
                               {formatFileSize(item.file.size)}
                             </p>
+                            {storageTarget === 'supabase' &&
+                              item.file.size > SUPABASE_SAFE_SINGLE_FILE_BYTES && (
+                                <p className="mt-1 text-[11px] font-medium text-[#6B1D26] bg-[#FFF7F7] border border-[#F2C6C6] rounded-lg px-2.5 py-1">
+                                  Tệp lớn (&gt; 40 MB): Hệ thống sẽ tự động chia nhỏ thành nhiều phần (&lt; 28 MB) và tải song song để vượt giới hạn 50 MB của Supabase miễn phí.
+                                </p>
+                              )}
+                            {itemProgress && (submitting || itemProgress.stage === 'error') && (
+                              <div className="mt-1.5 flex items-center gap-2">
+                                <div className="flex-1 h-1.5 rounded-full bg-[#FFF7F7] overflow-hidden">
+                                  <div
+                                    className={`h-full transition-all duration-150 ${
+                                      itemProgress.stage === 'error'
+                                        ? 'bg-[#B81D24]'
+                                        : itemProgress.stage === 'done'
+                                          ? 'bg-[#15803D]'
+                                          : 'bg-[#C93B4B]'
+                                    }`}
+                                    style={{
+                                      width: `${Math.max(5, itemProgress.percent)}%`,
+                                    }}
+                                  />
+                                </div>
+                                <span
+                                  className={`text-[11px] font-mono font-semibold tabular-nums whitespace-nowrap ${
+                                    itemProgress.stage === 'error'
+                                      ? 'text-[#B81D24]'
+                                      : itemProgress.stage === 'done'
+                                        ? 'text-[#15803D]'
+                                        : 'text-[#6E3B41]'
+                                  }`}
+                                >
+                                  {itemProgress.stage === 'done'
+                                    ? 'Hoàn tất'
+                                    : itemProgress.stage === 'saving'
+                                      ? 'Đang lưu DB...'
+                                      : itemProgress.stage === 'error'
+                                        ? 'Lỗi tải lên'
+                                        : `${itemProgress.percent}%`}
+                                </span>
+                              </div>
+                            )}
                           </div>
                           <button
                             type="button"
+                            disabled={submitting}
                             onClick={() =>
                               setStagedFiles((prev) =>
                                 prev.filter((x) => x.localId !== item.localId),
                               )
                             }
                             aria-label={`Xóa tệp ${item.file.name} khỏi hàng đợi`}
-                            className="p-1.5 rounded-full text-[#6E3B41] hover:text-[#B81D24] hover:bg-[#FEE2E2] cursor-pointer"
+                            className="p-1.5 rounded-full text-[#6E3B41] hover:text-[#B81D24] hover:bg-[#FEE2E2] cursor-pointer disabled:opacity-40"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -865,11 +990,10 @@ export function UploadModal({
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              onClick={onClose}
-              disabled={submitting}
+              onClick={handleCancelUpload}
               className="px-5 py-2 rounded-full bg-white border border-[#F2C6C6] text-[#6E3B41] font-semibold text-xs hover:text-[#1A1A1A] cursor-pointer"
             >
-              Hủy
+              {submitting ? 'Hủy tải lên' : 'Hủy'}
             </button>
             <button
               type="submit"
@@ -880,7 +1004,11 @@ export function UploadModal({
               {submitting ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  <span>Đang lưu...</span>
+                  <span>
+                    {activeTab === 'files'
+                      ? `Đang tải (${overallUploadStats.percent}%)`
+                      : 'Đang lưu...'}
+                  </span>
                 </>
               ) : (
                 <span>Lưu tài liệu</span>

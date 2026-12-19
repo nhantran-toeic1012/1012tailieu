@@ -7,8 +7,11 @@ import {
   detectFileFormat,
   extractStoragePathFromPublicUrl,
   filterAndSortMaterials,
+  formatUploadErrorMessage,
   generateBatchStudentCodes,
+  isChunkedManifestUrl,
   parseTitleFromFilename,
+  runWithConcurrency,
   suggestMaterialCode,
   verifyAdminPin,
   verifyStudentAccessCode,
@@ -260,4 +263,53 @@ test('sanitizeImportedPromoConfig and generateRegistrationsCsv handle JSON impor
   assert.ok(csv.startsWith('\uFEFF'));
   assert.ok(csv.includes('Trần Văn Bình'));
   assert.ok(csv.includes("'=SUM(A1)"));
+});
+
+test('runWithConcurrency bounds concurrent workers, preserves order, and supports abort signals', async () => {
+  let active = 0;
+  let maxActive = 0;
+  const inputs = [1, 2, 3, 4, 5, 6];
+
+  const results = await runWithConcurrency(inputs, 2, async (n) => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((r) => setTimeout(r, (7 - n) * 4));
+    active -= 1;
+    return n * 10;
+  });
+
+  assert.equal(maxActive, 2);
+  assert.deepEqual(results, [10, 20, 30, 40, 50, 60]);
+
+  const suffixPath = buildSafeStoragePath('listening.mp3', 1700000000000, 'batch2');
+  assert.equal(suffixPath, '1700000000000_batch2_listening.mp3');
+
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    runWithConcurrency([1, 2], 2, async (x) => x, controller.signal),
+    /Đã hủy quá trình tải lên/,
+  );
+
+  assert.equal(
+    isChunkedManifestUrl(
+      'https://abc.supabase.co/storage/v1/object/public/documents/chunks/1700_unit0.pdf.toeicparts.json',
+    ),
+    true,
+  );
+  assert.equal(
+    isChunkedManifestUrl(
+      'https://abc.supabase.co/storage/v1/object/public/documents/unit0.pdf',
+    ),
+    false,
+  );
+  assert.deepEqual(
+    detectFileFormat(
+      'smart-listeining UNIT 0.pdf',
+      'https://abc.supabase.co/storage/v1/object/public/documents/chunks/1700_unit0.pdf.toeicparts.json',
+    ),
+    { format: 'pdf', extension: 'pdf' },
+  );
+  const msg413 = formatUploadErrorMessage('The object exceeded the maximum allowed size', 'documents');
+  assert.ok(msg413.includes('50 MB'));
 });

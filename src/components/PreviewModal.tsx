@@ -15,7 +15,8 @@ import {
   X,
 } from 'lucide-react';
 import { MaterialItem } from '../types/portal';
-import { canDownloadMaterial, formatDateVi } from '../utils/portalLogic';
+import { canDownloadMaterial, formatDateVi, isChunkedManifestUrl } from '../utils/portalLogic';
+import { resolveMaterialBlob } from '../services/supabaseMaterialsService';
 import { FormatIcon, getExtensionLabel } from './FormatIcon';
 import { PdfCanvasViewer } from './PdfCanvasViewer';
 
@@ -45,6 +46,7 @@ export function PreviewModal({
   const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
   const [htmlContent, setHtmlContent] = useState<string | null>(null);
   const [textContent, setTextContent] = useState<string | null>(null);
+  const [resolvedMediaUrl, setResolvedMediaUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [fetchFailed, setFetchFailed] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -79,6 +81,7 @@ export function PreviewModal({
     setPdfBlob(null);
     setHtmlContent(null);
     setTextContent(null);
+    setResolvedMediaUrl(null);
     setFetchFailed(false);
     setPreviewThumbFailed(false);
     setKeyInput('');
@@ -91,25 +94,32 @@ export function PreviewModal({
     }
 
     let active = true;
+    let createdObjectUrl: string | null = null;
+    const isChunked = isChunkedManifestUrl(material.file_url);
     const needsFetch =
+      isChunked ||
       material.format === 'pdf' ||
       material.format === 'html' ||
       material.extension === 'tex';
 
     if (needsFetch && material.file_url) {
       setLoading(true);
-      fetch(material.file_url)
-        .then(async (res) => {
-          if (!res.ok) throw new Error('Fetch failed');
+      resolveMaterialBlob(material.file_url)
+        .then(async (blob) => {
+          if (!active) return;
           if (material.format === 'pdf') {
-            const blob = await res.blob();
-            if (active) setPdfBlob(blob);
+            setPdfBlob(blob);
           } else if (material.format === 'html') {
-            const html = await res.text();
-            if (active) setHtmlContent(html);
+            setHtmlContent(await blob.text());
           } else if (material.extension === 'tex') {
-            const txt = await res.text();
-            if (active) setTextContent(txt);
+            setTextContent(await blob.text());
+          } else if (
+            material.format === 'audio' ||
+            material.format === 'video' ||
+            material.format === 'image'
+          ) {
+            createdObjectUrl = URL.createObjectURL(blob);
+            setResolvedMediaUrl(createdObjectUrl);
           }
         })
         .catch(() => {
@@ -124,6 +134,9 @@ export function PreviewModal({
 
     return () => {
       active = false;
+      if (createdObjectUrl) {
+        URL.revokeObjectURL(createdObjectUrl);
+      }
       if (audioRef.current) audioRef.current.pause();
       if (videoRef.current) videoRef.current.pause();
     };
@@ -391,7 +404,7 @@ export function PreviewModal({
           ) : material.format === 'image' ? (
             <div className="flex-1 flex items-center justify-center p-6 select-none">
               <img
-                src={material.file_url}
+                src={resolvedMediaUrl || material.file_url}
                 alt={material.title}
                 referrerPolicy="no-referrer"
                 draggable={canDownload}
@@ -436,7 +449,7 @@ export function PreviewModal({
                   ref={audioRef}
                   controls
                   controlsList={canDownload ? undefined : 'nodownload'}
-                  src={material.file_url}
+                  src={resolvedMediaUrl || material.file_url}
                   className="w-full"
                 />
 
@@ -487,7 +500,7 @@ export function PreviewModal({
                 ref={videoRef}
                 controls
                 controlsList={canDownload ? undefined : 'nodownload'}
-                src={material.file_url}
+                src={resolvedMediaUrl || material.file_url}
                 className="w-full max-w-4xl max-h-[64vh] rounded-[16px] bg-black shadow-lg"
               />
               <div className="flex flex-wrap items-center justify-center gap-2 bg-white px-4 py-2.5 rounded-full border border-[#F2D2D2]">

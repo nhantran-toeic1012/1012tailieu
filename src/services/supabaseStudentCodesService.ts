@@ -54,6 +54,9 @@ async function readJsonFromBucket<T>(path: string): Promise<T | null> {
     if (res.ok) {
       return (await res.json()) as T;
     }
+    if (res.status === 404) {
+      return null;
+    }
   } catch {
     // Fall back to SDK download
   }
@@ -74,7 +77,7 @@ async function writeJsonToBucket(path: string, payload: unknown): Promise<void> 
     throw new Error('Chưa cấu hình Supabase để đồng bộ dữ liệu.');
   }
 
-  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+  const blob = new Blob([JSON.stringify(payload)], {
     type: 'application/json',
   });
 

@@ -8,6 +8,7 @@ import {
   CourseRegistrationRecord,
 } from '../types/portal';
 import { buildSafeStoragePath } from '../utils/portalLogic';
+import { fileToCompactDataUrl, optimizeImageForUpload } from '../utils/imageOptimizer';
 import {
   createDefaultCoursePromoConfig,
   sanitizeImportedPromoConfig,
@@ -34,6 +35,9 @@ async function readBucketJson<T>(path: string): Promise<T | null> {
     if (res.ok) {
       return (await res.json()) as T;
     }
+    if (res.status === 404) {
+      return null;
+    }
   } catch {
     // Fall back to authenticated storage download
   }
@@ -55,7 +59,7 @@ async function writeBucketJson(path: string, payload: unknown): Promise<void> {
     throw new Error('Chưa kết nối Supabase để đồng bộ dữ liệu.');
   }
 
-  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+  const blob = new Blob([JSON.stringify(payload)], {
     type: 'application/json',
   });
 
@@ -247,14 +251,20 @@ export const coursePromoService = {
   },
 
   async uploadBannerImage(file: File): Promise<string> {
+    const optimized = await optimizeImageForUpload(file, {
+      maxDimension: 1400,
+      quality: 0.84,
+      minBytesToCompress: 180 * 1024,
+    });
+
     if (isSupabaseConfigured && supabase) {
-      const storagePath = `promo_banners/${buildSafeStoragePath(file.name)}`;
+      const storagePath = `promo_banners/${buildSafeStoragePath(optimized.name)}`;
       const { error } = await supabase.storage
         .from(DOCUMENTS_BUCKET)
-        .upload(storagePath, file, {
+        .upload(storagePath, optimized, {
           cacheControl: '3600',
           upsert: true,
-          contentType: file.type || 'image/jpeg',
+          contentType: optimized.type || 'image/jpeg',
         });
 
       if (!error) {
@@ -267,18 +277,6 @@ export const coursePromoService = {
       }
     }
 
-    // Fallback to local Data URL
-    return new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          resolve(reader.result);
-        } else {
-          reject(new Error('Không thể đọc tệp ảnh banner.'));
-        }
-      };
-      reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh banner.'));
-      reader.readAsDataURL(file);
-    });
+    return fileToCompactDataUrl(optimized, 800);
   },
 };

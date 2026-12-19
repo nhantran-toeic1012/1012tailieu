@@ -3,11 +3,13 @@ import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { isSupabaseConfigured } from './lib/supabase';
 import {
   addExternalLinkToSupabase,
+  BatchUploadProgressEvent,
   deleteMaterialFromSupabase,
   fetchMaterials,
+  resolveMaterialBlob,
   updateMaterialInSupabase,
   uploadMaterialImageToSupabase,
-  uploadMaterialToSupabase,
+  uploadMaterialsBatchToSupabase,
 } from './services/supabaseMaterialsService';
 import {
   DEFAULT_TEACHER_SETTINGS,
@@ -60,6 +62,8 @@ import {
 import {
   canDownloadMaterial,
   filterAndSortMaterials,
+  isChunkedManifestUrl,
+  runWithConcurrency,
   verifyStudentAccessCode,
 } from './utils/portalLogic';
 import { PortalHeader } from './components/PortalHeader';
@@ -461,36 +465,52 @@ export default function App() {
     [folders, persistPortalConfigToSupabase, settings],
   );
 
-  // Upload handlers (Supabase bucket `documents` + `materials` table, or Google Drive)
+  // Upload handlers (Concurrent Supabase bucket `documents` + batch `materials` insert, or Google Drive)
   const handleUploadFiles = async (
     items: StagedUploadFileItem[],
     storageTarget: StorageSource,
+    options?: {
+      signal?: AbortSignal;
+      onItemProgress?: (localId: string, event: BatchUploadProgressEvent) => void;
+    },
   ) => {
     const createdRows: SupabaseMaterialRecord[] = [];
     const newMetadata: Record<string, MaterialMetadataOverride> = {};
 
-    for (const item of items) {
-      let row: SupabaseMaterialRecord;
+    if (storageTarget === 'gdrive') {
+      if (!googleAccessToken) {
+        throw new Error('Vui lòng đăng nhập Google trước khi tải lên Google Drive.');
+      }
+      const folderInfo = driveFolder ?? (await ensureAppFolder(googleAccessToken));
+      setDriveFolder(folderInfo);
 
-      if (storageTarget === 'gdrive') {
-        if (!googleAccessToken) {
-          throw new Error('Vui lòng đăng nhập Google trước khi tải lên Google Drive.');
-        }
-        const folderInfo = driveFolder ?? (await ensureAppFolder(googleAccessToken));
-        setDriveFolder(folderInfo);
-        const driveEntry = await uploadFileToDrive(
-          googleAccessToken,
-          folderInfo.id,
-          item.file,
-        );
-        const driveUrl =
-          driveEntry.webViewLink || `https://drive.google.com/file/d/${driveEntry.id}/view`;
-        row = await addExternalLinkToSupabase({
-          title: item.title,
-          category: item.folder,
-          url: driveUrl,
-          fileName: item.file.name,
-        });
+      const results = await runWithConcurrency(
+        items,
+        3,
+        async (item) => {
+          options?.onItemProgress?.(item.localId, { stage: 'uploading', percent: 15 });
+          const driveEntry = await uploadFileToDrive(
+            googleAccessToken,
+            folderInfo.id,
+            item.file,
+          );
+          options?.onItemProgress?.(item.localId, { stage: 'saving', percent: 85 });
+          const driveUrl =
+            driveEntry.webViewLink || `https://drive.google.com/file/d/${driveEntry.id}/view`;
+          const row = await addExternalLinkToSupabase({
+            title: item.title,
+            category: item.folder,
+            url: driveUrl,
+            fileName: item.file.name,
+          });
+          options?.onItemProgress?.(item.localId, { stage: 'done', percent: 100 });
+          return { item, row, driveEntry, driveUrl };
+        },
+        options?.signal,
+      );
+
+      for (const { item, row, driveEntry, driveUrl } of results) {
+        createdRows.push(row);
         newMetadata[String(row.id)] = {
           code: item.code,
           accessCategory: item.accessCategory,
@@ -502,24 +522,36 @@ export default function App() {
           driveFileId: driveEntry.id,
           driveWebViewLink: driveUrl,
         };
-      } else {
-        row = await uploadMaterialToSupabase({
+      }
+    } else {
+      const batchEntries = await uploadMaterialsBatchToSupabase(
+        items.map((item) => ({
+          localId: item.localId,
           title: item.title,
           category: item.folder,
           file: item.file,
-        });
-        newMetadata[String(row.id)] = {
-          code: item.code,
-          accessCategory: item.accessCategory,
-          allowDownload: item.allowDownload,
-          thumbnailUrl: item.thumbnailUrl.trim() || undefined,
-          fileKey: item.fileKey || undefined,
-          description: item.description,
-          fileSize: item.file.size,
+        })),
+        {
+          concurrency: 4,
+          signal: options?.signal,
+          onItemProgress: options?.onItemProgress,
+        },
+      );
+
+      for (let i = 0; i < batchEntries.length; i += 1) {
+        const { record } = batchEntries[i];
+        const sourceItem = items[i];
+        createdRows.push(record);
+        newMetadata[String(record.id)] = {
+          code: sourceItem.code,
+          accessCategory: sourceItem.accessCategory,
+          allowDownload: sourceItem.allowDownload,
+          thumbnailUrl: sourceItem.thumbnailUrl.trim() || undefined,
+          fileKey: sourceItem.fileKey || undefined,
+          description: sourceItem.description,
+          fileSize: sourceItem.file.size,
         };
       }
-
-      createdRows.push(row);
     }
 
     setMetadataById((prev) => {
@@ -701,9 +733,10 @@ export default function App() {
 
     const downloadName = material.file_name || `${material.code}-${material.title}`;
     try {
-      const response = await fetch(material.file_url);
-      if (!response.ok) throw new Error('Download failed');
-      const blob = await response.blob();
+      if (isChunkedManifestUrl(material.file_url)) {
+        showToast(`Đang ghép & tải xuống ${downloadName}...`);
+      }
+      const blob = await resolveMaterialBlob(material.file_url);
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = objectUrl;
@@ -714,6 +747,10 @@ export default function App() {
       setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
       showToast(`Đang tải xuống ${downloadName}`);
     } catch {
+      if (isChunkedManifestUrl(material.file_url)) {
+        showToast('Không thể tải các phần dữ liệu của tệp lớn. Vui lòng thử lại.');
+        return;
+      }
       const link = document.createElement('a');
       link.href = material.file_url;
       link.download = downloadName;

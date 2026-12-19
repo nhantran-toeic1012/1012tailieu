@@ -12,6 +12,27 @@ export interface DetectedFileInfo {
 }
 
 export const ADMIN_PIN = '10121406';
+export const SUPABASE_SAFE_SINGLE_FILE_BYTES = 40 * 1024 * 1024; // 40 MB (Supabase Free Tier cap is 50 MB)
+export const SUPABASE_CHUNK_SIZE_BYTES = 28 * 1024 * 1024; // 28 MB per chunk
+export const CHUNKED_MANIFEST_SUFFIX = '.toeicparts.json';
+
+export function isChunkedManifestUrl(fileUrl: string): boolean {
+  if (!fileUrl) return false;
+  const clean = fileUrl.split('?')[0].split('#')[0].toLowerCase();
+  return clean.endsWith(CHUNKED_MANIFEST_SUFFIX);
+}
+
+export function formatUploadErrorMessage(rawMessage: string, bucketName = 'documents'): string {
+  const lower = rawMessage.toLowerCase();
+  if (
+    lower.includes('exceeded the maximum allowed size') ||
+    lower.includes('payload too large') ||
+    lower.includes('http 413')
+  ) {
+    return `Tệp vượt quá dung lượng tối đa cho phép của bucket "${bucketName}" (gói Supabase miễn phí giới hạn 50 MB/tệp). Hệ thống sẽ tự động chia nhỏ tệp, hoặc bạn có thể chuyển sang lưu trên Google Drive.`;
+  }
+  return `Không thể tải file lên bucket "${bucketName}": ${rawMessage}`;
+}
 
 export function verifyAdminPin(inputPin: string): boolean {
   return inputPin.trim() === ADMIN_PIN;
@@ -135,7 +156,11 @@ export function formatFileSize(bytes: number): string {
   return `${mb.toFixed(mb >= 100 ? 0 : 2)} MB`;
 }
 
-export function buildSafeStoragePath(fileName: string, timestamp = Date.now()): string {
+export function buildSafeStoragePath(
+  fileName: string,
+  timestamp = Date.now(),
+  uniqueSuffix = '',
+): string {
   const trimmed = fileName.trim() || 'document';
   const dotIdx = trimmed.lastIndexOf('.');
   const rawBase = dotIdx > 0 ? trimmed.slice(0, dotIdx) : trimmed;
@@ -147,8 +172,11 @@ export function buildSafeStoragePath(fileName: string, timestamp = Date.now()): 
       .replace(/^_+|_+$/g, '')
       .slice(0, 64) || 'file';
   const safeExt = rawExt.toLowerCase().replace(/[^a-z0-9.]/g, '');
+  const cleanSuffix = uniqueSuffix.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12);
 
-  return `${timestamp}_${safeBase}${safeExt}`;
+  return cleanSuffix
+    ? `${timestamp}_${cleanSuffix}_${safeBase}${safeExt}`
+    : `${timestamp}_${safeBase}${safeExt}`;
 }
 
 export function extractStoragePathFromPublicUrl(
@@ -353,4 +381,33 @@ export function generateMaterialsIndexJson(
     null,
     2,
   );
+}
+
+/**
+ * Executes async tasks with a bounded concurrency pool while preserving item ordering.
+ */
+export async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+  signal?: AbortSignal,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+  let cursor = 0;
+
+  async function next(): Promise<void> {
+    while (cursor < items.length) {
+      if (signal?.aborted) {
+        throw new Error('Đã hủy quá trình tải lên.');
+      }
+      const idx = cursor;
+      cursor += 1;
+      results[idx] = await worker(items[idx], idx);
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => next()));
+  return results;
 }

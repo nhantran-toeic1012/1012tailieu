@@ -148,28 +148,32 @@ export function MaterialWorkspace({
         </button>
       </div>
 
-      {/* 3 KPI Summary Cards */}
+      {/* KPI Summary Cards (hide Supabase storage card from students) */}
       <section
         aria-label="Thống kê kho tài liệu"
-        className="grid grid-cols-1 md:grid-cols-3 gap-4"
+        className={`grid grid-cols-1 gap-4 ${isAdmin ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}
       >
         <div className="rounded-[20px] border border-[#F2D2D2] bg-[#FFF7F7]/80 px-5 py-4">
           <p className="text-xs font-semibold text-[#6E3B41]">Tổng số tài liệu</p>
           <p className="font-display text-3xl font-extrabold text-[#1A1A1A] tabular-nums mt-1.5">
             {allMaterialsCount}
           </p>
-          <p className="text-xs text-[#6E3B41] mt-1">Đồng bộ trực tuyến bảng materials</p>
+          <p className="text-xs text-[#6E3B41] mt-1">
+            {isAdmin ? 'Đồng bộ trực tuyến bảng materials' : 'Học liệu trực tuyến TOEIC 1012'}
+          </p>
         </div>
 
-        <div className="rounded-[20px] border border-[#F2D2D2] bg-[#FFF7F7]/80 px-5 py-4">
-          <p className="text-xs font-semibold text-[#6E3B41]">Kho lưu trữ đám mây</p>
-          <p className="font-display text-3xl font-extrabold text-[#C93B4B] mt-1.5">
-            Supabase
-          </p>
-          <p className="text-xs text-[#6E3B41] mt-1">
-            Lưu bền vững tệp gốc (Bucket documents)
-          </p>
-        </div>
+        {isAdmin && (
+          <div className="rounded-[20px] border border-[#F2D2D2] bg-[#FFF7F7]/80 px-5 py-4">
+            <p className="text-xs font-semibold text-[#6E3B41]">Kho lưu trữ đám mây</p>
+            <p className="font-display text-3xl font-extrabold text-[#C93B4B] mt-1.5">
+              Supabase
+            </p>
+            <p className="text-xs text-[#6E3B41] mt-1">
+              Lưu bền vững tệp gốc (Bucket documents)
+            </p>
+          </div>
+        )}
 
         <div className="rounded-[20px] border border-[#F2D2D2] bg-[#FFF7F7]/80 px-5 py-4">
           <p className="text-xs font-semibold text-[#6E3B41]">Số thư mục chuyên đề</p>
